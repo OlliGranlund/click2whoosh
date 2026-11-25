@@ -1,0 +1,97 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #101719;
+  color: #f0f7f4;
+  line-height: 1.55;
+  --accent: #75efcf;
+  --muted: #b5c6c3;
+  --line: #344744;
+}
+
+body { margin: 0; }
+
+.wrap {
+  width: min(74rem, calc(100% - 2.5rem));
+  margin-inline: auto;
+}
+
+a { color: var(--accent); text-underline-offset: .22em; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+
+.site-header, .site-footer, nav, .actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem 1.5rem;
+}
+
+.site-header, .site-footer {
+  justify-content: space-between;
+  padding-block: 1.4rem;
+}
+
+.site-header { border-bottom: 1px solid var(--line); }
+.wordmark { color: inherit; font-size: 1.2rem; font-weight: 800; text-decoration: none; }
+.wordmark span { color: var(--accent); }
+
+.hero, .setup {
+  display: grid;
+  align-items: start;
+  gap: clamp(2rem, 5vw, 5rem);
+}
+
+.hero {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: center;
+  padding-block: clamp(3.5rem, 8vw, 7rem);
+}
+
+h1, h2 { margin: 0; line-height: 1.04; letter-spacing: -.045em; }
+h1 { font-size: clamp(2.75rem, 5vw, 4.9rem); }
+h2 { font-size: clamp(2rem, 4vw, 3.25rem); }
+.intro { font-size: clamp(1.1rem, 2vw, 1.25rem); color: var(--muted); }
+.actions { margin-top: 1.7rem; }
+
+.download {
+  padding: .8rem 1rem;
+  border-radius: .35rem;
+  background: var(--accent);
+  color: #11201d;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.download:hover { background: #a1fae4; }
+.build-note, figcaption, .site-footer { color: var(--muted); font-size: .875rem; }
+.build-note { max-width: 44ch; margin: 1rem 0 0; }
+figure { margin: 0; }
+
+figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: .65rem;
+  outline: 1px solid var(--line);
+  box-shadow: 0 1.4rem 3rem #0005;
+}
+
+figcaption { margin-top: .8rem; }
+
+.setup {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  border-top: 1px solid var(--line);
+  padding-block: clamp(2.5rem, 6vw, 4.5rem);
+}
+
+.setup p { color: var(--muted); }
+.setup ol { margin: 0; padding-inline-start: 1.4rem; }
+.setup li + li { margin-top: .65rem; }
+kbd { padding: .12em .4em; border: 1px solid var(--line); border-radius: .25em; }
+.site-footer { border-top: 1px solid var(--line); }
+.site-footer p { margin: 0; }
+
+@media (max-width: 53rem) {
+  .hero, .setup { grid-template-columns: 1fr; }
+  .hero-copy { max-width: 36rem; }
+}

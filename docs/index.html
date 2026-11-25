@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Shift gears in MyWhoosh with Zwift Click controllers. Download ClickToWhoosh, a free, open-source Windows app.">
+  <title>ClickToWhoosh · Zwift Click shifting for MyWhoosh</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header wrap">
+    <a class="wordmark" href="./">Click<span>To</span>Whoosh</a>
+    <nav aria-label="Main navigation">
+      <a href="#setup">Setup</a>
+      <a href="https://github.com/OlliGranlund/click2whoosh">GitHub</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <h1 id="hero-title">Shift gears in MyWhoosh with Zwift Click.</h1>
+        <p class="intro">ClickToWhoosh connects your controllers over Bluetooth and sends gear changes to MyWhoosh. Free and open source.</p>
+        <div class="actions">
+          <a class="download" href="https://github.com/OlliGranlund/click2whoosh/releases/download/preview/ClickToWhoosh.exe">Download Windows preview</a>
+          <a href="https://github.com/OlliGranlund/click2whoosh/releases">All releases</a>
+        </div>
+        <p class="build-note">Windows x64 beta, tested on Windows 11. The executable is unsigned, so Windows may show a SmartScreen warning.</p>
+      </div>
+      <figure>
+        <img src="screenshots/connections.jpg" alt="ClickToWhoosh Connections screen showing Keyboard mode and two Zwift Click v2 controllers">
+        <figcaption>Connections screen with sample controller data.</figcaption>
+      </figure>
+    </section>
+
+    <section class="setup" id="setup" aria-labelledby="setup-title">
+      <div>
+        <h2 id="setup-title">Get riding</h2>
+        <p>Use a Windows PC with Bluetooth Low Energy and a compatible trainer paired in MyWhoosh with MyShift enabled.</p>
+      </div>
+      <div>
+        <ol>
+          <li>Open <strong>ClickToWhoosh.exe</strong>, close other apps connected to your Clicks, and wake the controllers.</li>
+          <li>Choose <strong>Find &amp; connect Clicks</strong> and select <strong>Keyboard</strong>. Check that button presses appear in the app.</li>
+          <li>In a MyWhoosh ride, confirm that <kbd>K</kbd> and <kbd>I</kbd> change gears. Enable <strong>Send buttons to MyWhoosh</strong> and keep MyWhoosh in front.</li>
+        </ol>
+        <p>Start with the right controller’s <strong>+</strong> and <strong>B</strong> buttons to shift up and down. The left Click v2 may need unlocking through Zwift.</p>
+        <a href="https://github.com/OlliGranlund/click2whoosh/blob/master/docs/TECHNICAL_NOTES.md">Troubleshooting and controls</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer wrap">
+    <p>An <a href="https://olli.works/">olli.works</a> project. Independent of Zwift and MyWhoosh.</p>
+    <nav aria-label="Project links">
+      <a href="https://olli.works/blog/clicktowhoosh/">Project blog</a>
+      <a href="https://github.com/OlliGranlund/click2whoosh/issues">Report a bug</a>
+    </nav>
+  </footer>
+</body>
+</html>
