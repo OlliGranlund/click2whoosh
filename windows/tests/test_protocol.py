@@ -25,6 +25,11 @@ class ProtocolTests(unittest.TestCase):
                 self.assertEqual(decode(b"\x23\x08" + varint(neutral ^ bit)), {name})
         self.assertEqual(decode(b"\x23\x08" + varint(neutral)), set())
 
+    def test_v2_missing_button_mask_does_not_press_every_button(self):
+        for frame in ("23", "23 10 01", "23 0a 01 ff"):
+            with self.subTest(frame=frame):
+                self.assertIsNone(decode(bytes.fromhex(frame)))
+
     def test_play_shift_field_is_six(self):
         self.assertEqual(decode(bytes.fromhex("07 08 00 10 01 18 01 20 01 28 01 30 00 38 01")), {"plus"})
         self.assertEqual(decode(bytes.fromhex("07 08 01 10 01 18 01 20 01 28 01 30 00 38 01")), {"minus"})

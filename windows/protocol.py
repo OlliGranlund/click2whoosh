@@ -64,7 +64,10 @@ def decode(data):
     if data[0] == 0x37:
         return {name for field, name in ((1, "plus"), (2, "minus")) if f.get(field, 0) == 0}
     if data[0] == 0x23:
-        mask = f.get(1, 0)
+        # A missing active-low mask would otherwise press every button.
+        if 1 not in f:
+            return None
+        mask = f[1]
         buttons = {1: "left", 2: "up", 4: "right", 8: "down", 16: "a", 32: "b",
                    64: "y", 128: "z", 256: "minus", 512: "minus2", 4096: "plus", 8192: "plus2",
                    1024: "power_left", 16384: "power_right", 2048: "on_left", 32768: "on_right"}

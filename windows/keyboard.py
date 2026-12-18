@@ -1,6 +1,7 @@
 """Windows scan-code input, restricted to the foreground target process."""
 import ctypes
 from ctypes import wintypes
+import logging
 import time
 import sys
 import asyncio
@@ -49,6 +50,7 @@ class Keyboard:
         self.user = ctypes.WinDLL("user32", use_last_error=True)
         self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         self.user.GetForegroundWindow.restype = wintypes.HWND
+        self.user.IsWindowVisible.argtypes = [wintypes.HWND]
         self.user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
         self.kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         self.kernel.OpenProcess.restype = wintypes.HANDLE
@@ -90,7 +92,7 @@ class Keyboard:
 
     def hold(self, key, down):
         if down:
-            if key not in self._active:
+            if key not in self._held and key not in self._pulsing:
                 self.send(key)
                 self._active.add(key)
             self._held.add(key)
@@ -100,7 +102,7 @@ class Keyboard:
                 self.send(key, up=True)
                 self._active.discard(key)
 
-    def queue_tap(self, key, allowed, owner=None):
+    def queue_tap(self, key, allowed, owner=None, report=None):
         async def pulse():
             async with self._tap_locks.setdefault(key, asyncio.Lock()):
                 if not allowed() or not self.target_active():
@@ -115,6 +117,8 @@ class Keyboard:
                     if key not in self._held and key in self._active:
                         self.send(key, up=True)
                         self._active.discard(key)
+                if report:
+                    report(f"Sent {key} to MyWhoosh (tap)")
         task = asyncio.create_task(pulse())
         self._tap_tasks[task] = owner
         def finished(completed):
@@ -122,25 +126,28 @@ class Keyboard:
             if not completed.cancelled():
                 error = completed.exception()
                 if error:
-                    import logging
-                    logging.warning("Keyboard output failed: %s", error)
+                    (report or logging.warning)(f"Keyboard output failed: {error}")
         task.add_done_callback(finished)
 
-    async def clear(self):
-        tasks = list(self._tap_tasks)
+    def cancel_taps(self, owner=None):
+        tasks = [task for task, device in self._tap_tasks.items() if owner is None or device == owner]
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        return tasks
+
+    async def clear(self):
+        await asyncio.gather(*self.cancel_taps(), return_exceptions=True)
         self._held.clear()
         for key in list(self._active):
-            self.send(key, up=True)
-            self._active.discard(key)
+            try:
+                self.send(key, up=True)
+                self._active.discard(key)
+            except OSError as exc:
+                # Keep the key for a later retry and release the others.
+                logging.warning("Could not release %s: %s", key, exc)
 
     async def clear_device(self, owner):
-        tasks = [task for task, device in self._tap_tasks.items() if device == owner]
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*self.cancel_taps(owner), return_exceptions=True)
 
     def target_windows(self):
         callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)

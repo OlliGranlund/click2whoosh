@@ -14,7 +14,7 @@ Warnings do not repeat on every notification, poll or reconnect. They rearm afte
 
 No extra key-remapping software or custom MyWhoosh bindings are needed for the default shifting profile. Enable **Virtual Gear Shifting / MyShift** in MyWhoosh settings, pair your trainer there, and start a ride. First try I and K on a physical keyboard and watch the gear display; then enable controls here and keep MyWhoosh in the foreground. **K = up**, **I = down**, using BikeControl's MyWhoosh mapping. Our + and −/B defaults already send those keys.
 
-MyWhoosh's [official MyShift guide](https://mywhoosh.com/myshift-mywhooshs-virtual-shifting-explained/) documents I/K controls; its [4.0.1 release notes](https://www.mywhoosh.com/new-features-more-control-and-the-best-indoor-cycling-yet-mywhoosh-4-0-0/) document the MyShift settings toggle. If the physical keys do not work, fix the MyShift/trainer setup before changing Click mappings. Other keys and steering behavior depend on the current MyWhoosh screen/version; steering here is still a short tap.
+MyWhoosh's [official MyShift guide](https://mywhoosh.com/myshift-mywhooshs-virtual-shifting-explained/) documents I/K controls. Its [4.0.1 release notes](https://www.mywhoosh.com/new-features-more-control-and-the-best-indoor-cycling-yet-mywhoosh-4-0-0/) document the MyShift settings toggle. If the physical keys do not work, fix the MyShift/trainer setup before changing Click mappings. Steering defaults to a short tap. For sustained steering, choose **Hold key** in **Button mapping** and check the assigned key in your version of MyWhoosh.
 
 Newer MyWhoosh also supports a direct **OpenBikeControl network** connection. That is a separate integration, described by [BikeControl's official setup guide](https://bikecontrol.app/blog/mywhoosh-bikecontrol-partnership/). Select experimental OpenBikeControl network on the Connections tab to advertise the endpoint. It removes OS key injection from that route; actual MyWhoosh interoperability is still pending hardware verification. Keyboard remains the default tested fallback.
 
@@ -22,7 +22,7 @@ Newer MyWhoosh also supports a direct **OpenBikeControl network** connection. Th
 
 Both Click v2 pods can be discovered and have independent connection state. The right controller provides both shift directions with **+ / B**. The app sends plain `RideOn` on startup and every three seconds to the right pod; reconnects start with fresh button state.
 
-The left pod can require activation in Zwift before it sends input. Connect it in Zwift, verify its buttons there, then close Zwift and reconnect here. Activation behavior depends on firmware. This application does not implement a server-signed unlock bridge or modify firmware. A Bluetooth connection or handshake alone does not prove button input works; the app reports when valid button packets arrive.
+The left pod can require activation in Zwift before it sends input. Connect it in Zwift, verify its buttons there, then close Zwift and reconnect here. Activation behavior depends on firmware. On Windows, **Setup** also offers an [experimental signed unlock](CONTROLLER_FEATURES.md#optional-left-controller-unlock) using your Zwift account. After either approach, verify **−** in the button check and then in a ride.
 
 ### Experimental left-controller recovery
 
@@ -47,8 +47,10 @@ Stored locally in `%LOCALAPPDATA%\ClickToWhoosh\` on Windows (Application Suppor
 - `settings.json`: saved button mappings.
 - `preferences.json`: battery alert sound and experimental left recovery preferences.
 - `connection.json`: chosen output method, independent network action mappings and a random software-controller identity.
+- `gestures.json`, `profiles.json` and `automation.json` store button behavior, saved keyboard profiles and optional ride automation settings.
+- `zwift-session.bin` contains encrypted session tokens if you use Zwift sign-in. Keep this file out of shared diagnostics.
 - `diagnostics.log`: connection steps, firmware, raw Bluetooth packets, decoded button presses and input failures. Rotates at 2 MB with two backups.
 
 The visible log is bounded. **Copy log** copies only the visible activity log; the log folder contains detailed packet diagnostics. Logs can include Bluetooth addresses and local paths; review before sharing them.
 
-**Disconnect** cancels discovery and reconnect tasks. Closing the application disconnects the devices. No key presses are replayed after reconnect.
+**Disconnect all** stops discovery and reconnect attempts, releases held controls and turns off output. Reconnect and enable **Send buttons to MyWhoosh** to resume. After an automatic Bluetooth reconnect, release any button that was held when the connection dropped before pressing it again.

@@ -1,7 +1,8 @@
+import threading
 import unittest
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from tempfile import TemporaryDirectory
 from pathlib import Path
 import time
@@ -52,6 +53,52 @@ class BridgeTests(unittest.TestCase):
         api._event("state", ("right", "Disconnected"))
         self.assertEqual(api.snapshot()["devices"][0]["battery"], "18% last")
         self.assertEqual(api.snapshot()["held"]["right"], [])
+
+    def test_waiting_for_advertisement_is_offline_with_last_known_battery(self):
+        api = Api(app, smoke=True)
+        api._event("device", ("right", "Click", "Click v2 right", -60))
+        api._event("state", ("right", "Receiving controls"))
+        api._event("battery", ("right", 87, time.time()))
+        self.assertTrue(api.snapshot()["devices"][0]["connected"])
+        api._event("state", ("right", "Disconnected"))
+        api._event("state", ("right", "Waiting for advertisement; press a button"))
+        device = api.snapshot()["devices"][0]
+        self.assertFalse(device["connected"])
+        self.assertEqual(device["battery"], "87% last")
+
+    def test_late_identification_applies_left_battery_guard(self):
+        with TemporaryDirectory() as temp:
+            runtime = SimpleNamespace(DEFAULTS=app.DEFAULTS, KEYS=app.KEYS, DATA=Path(temp), Engine=Mock())
+            api = Api(runtime)
+            api._event("device", ("pod", "Click", "Unknown Zwift", -60))
+            api._event("device", ("pod", "Click", "Click v2 left", -60))
+            api._event("battery", ("pod", 15, time.time()))
+            self.assertIn("error", api.command("left_restart", True))
+            self.assertEqual(api.snapshot()["devices"][0]["name"], "Click v2 left")
+
+    def test_disconnect_disarms_before_scheduling_cleanup(self):
+        with TemporaryDirectory() as temp:
+            api = Api(SimpleNamespace(DEFAULTS=app.DEFAULTS, KEYS=app.KEYS, DATA=Path(temp), Engine=Mock()))
+            api._engine.enabled = api._state["enabled"] = True
+            api.command("disconnect")
+            self.assertFalse(api.snapshot()["enabled"])
+            self.assertFalse(api._engine.enabled)
+            api._engine.disconnect.assert_called_once()
+
+    @patch("web_ui.keyboard_available", return_value=True)
+    def test_program_dialog_does_not_block_controller_events(self, _):
+        with TemporaryDirectory() as temp:
+            api = Api(SimpleNamespace(DEFAULTS=app.DEFAULTS, KEYS=app.KEYS, DATA=Path(temp), Engine=Mock()))
+            def choose(*args, **kwargs):
+                event = threading.Thread(target=api._event, args=("buttons", ("right", 10, {"plus"})))
+                event.start()
+                event.join(timeout=1)
+                self.assertFalse(event.is_alive())
+                return ["MyWhoosh.exe"]
+            api._window = SimpleNamespace(create_file_dialog=choose)
+            self.assertTrue(api.command("choose_program")["ok"])
+            self.assertEqual(api.snapshot()["held"]["right"], ["plus"])
+            self.assertEqual(api._engine.program, "MyWhoosh.exe")
 
     def test_mapping_validation_and_persistence(self):
         with TemporaryDirectory() as temp:

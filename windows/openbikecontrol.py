@@ -176,7 +176,7 @@ class OpenBikeControlServer:
         self._update_held()
 
     def _update_held(self):
-        desired = set().union(*self.held.values()) if self.held else set()
+        desired = {action for sources in self.held.values() for action in sources.values()}
         for action in sorted(self.active - desired):
             self._button(action, False)
         for action in sorted(desired - self.active):
@@ -187,8 +187,14 @@ class OpenBikeControlServer:
         if not self.connected:
             return  # No queues and no replay when a trainer app reconnects.
         allowed = lambda action: action is not None and (self.supported is None or action in self.supported)
-        self.held[address] = {ACTIONS.get(mapping.get(button)) for button in held
-                              if ACTIONS.get(mapping.get(button)) in HELD_ACTIONS and allowed(ACTIONS.get(mapping.get(button)))}
+        # Only a new down edge can start steering. Keep track of the physical
+        # sources so a button held through a pause cannot take over a new hold.
+        sources = self.held.get(address, {})
+        self.held[address] = {button: action for button, action in sources.items() if button in held}
+        for button in rising & held:
+            action = ACTIONS.get(mapping.get(button))
+            if action in HELD_ACTIONS and allowed(action):
+                self.held[address][button] = action
         self._update_held()
         for button in sorted(rising):
             action = ACTIONS.get(mapping.get(button))

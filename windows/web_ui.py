@@ -98,12 +98,18 @@ class Api:
         with self._lock:
             if kind == "device":
                 address, name, label, _ = value
-                self._devices.setdefault(address, dict(address=address, name=label, state="Discovered", battery="Unknown"))
+                device = self._devices.setdefault(address, dict(address=address, state="Discovered", battery="Unknown", connected=False))
+                device["name"] = label
+                if device["state"] == "Disconnected":
+                    device["state"] = "Discovered"
             elif kind == "state":
                 address, state = value
                 if address in self._devices:
                     self._devices[address]["state"] = state
-                    if state in ("Disconnected", "Connecting", "Experimental restart; reconnecting"):
+                    connected = state in ("Handshake OK; press buttons", "Receiving controls",
+                                          "Waiting for button frames / possible lock", "No recent frames; press button to check")
+                    self._devices[address]["connected"] = connected
+                    if not connected:
                         side = "right" if "right" in self._devices[address]["name"].lower() else "left"
                         self._state["held"][side] = []
                         self._press_counts[side] = {}
@@ -165,7 +171,7 @@ class Api:
         with self._lock:
             for address, device in self._devices.items():
                 last = self._last_battery.get(address)
-                fresh = last and time.time() - last[1] <= 120 and device.get("battery_current") is not None and device["state"] not in ("Disconnected", "Connecting", "Experimental restart; reconnecting")
+                fresh = last and time.time() - last[1] <= 120 and device.get("battery_current") is not None and device["connected"]
                 device["battery"] = f"{last[0]}%" if fresh else f"{last[0]}% last" if last else "Unknown"
             self._state["devices"] = list(self._devices.values())
             self._state["scanning"] = bool(self._engine and self._engine.scanning)
@@ -181,8 +187,28 @@ class Api:
     def command(self, action, value=None):
         if self._smoke:
             return {"error": "Device actions are disabled during the UI check."}
+        if action == "choose_program":
+            # A native dialog may stay open indefinitely. Keep the engine free
+            # to deliver input, disconnect and battery events while it is open.
+            if not self._window or not keyboard_available():
+                return {"error": "Choose a MyWhoosh executable in the Windows app"}
+            paths = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False,
+                                                    file_types=("MyWhoosh executable (*.exe)",))
+            if not paths:
+                return {"ok": True}
+            path = Path(paths[0])
+            if path.suffix.lower() != ".exe" or not path.name.lower().startswith("mywhoosh"):
+                return {"error": "Select the MyWhoosh .exe"}
+            with self._lock:
+                settings = dict(self._state["automation"], program=str(path))
+                self._save("automation.json", settings)
+                self._state["automation"] = settings
+                self._engine.program = str(path)
+            return {"ok": True}
         with self._lock:
             if action in ("scan", "right", "disconnect"):
+                if action == "disconnect":
+                    self._engine.enabled = self._state["enabled"] = False
                 fn = {"scan": self._engine.scan, "right": self._engine.connect_right, "disconnect": self._engine.disconnect}[action]
                 self._engine.submit(fn())
             elif action == "connect" and value in self._devices:
@@ -258,18 +284,6 @@ class Api:
                 self._state["automation"] = settings
                 for key, enabled in value.items():
                     setattr(self._engine, key, enabled)
-            elif action == "choose_program":
-                if not self._window or not keyboard_available():
-                    return {"error": "Choose a MyWhoosh executable in the Windows app"}
-                paths = self._window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False, file_types=("MyWhoosh executable (*.exe)",))
-                if paths:
-                    path = Path(paths[0])
-                    if path.suffix.lower() != ".exe" or not path.name.lower().startswith("mywhoosh"):
-                        return {"error": "Select the MyWhoosh .exe"}
-                    settings = dict(self._state["automation"], program=str(path))
-                    self._save("automation.json", settings)
-                    self._state["automation"] = settings
-                    self._engine.program = str(path)
             elif action == "launch_program":
                 self._engine.submit(self._engine.launch_program())
             elif action == "save_profile":

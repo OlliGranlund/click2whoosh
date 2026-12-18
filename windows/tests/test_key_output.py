@@ -50,3 +50,32 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
         self.keyboard.queue_tap("K", lambda:True)
         await asyncio.gather(*list(self.keyboard._tap_tasks))
         self.assertEqual(len(self.events), 2)
+
+    async def test_blocked_release_does_not_prevent_other_releases(self):
+        self.keyboard.hold("A", True)
+        self.keyboard.hold("D", True)
+        def blocked(key, up=False):
+            self.events.append((key, up))
+            raise OSError("blocked")
+        send = self.keyboard.send
+        self.keyboard.send = blocked
+        try:
+            with self.assertLogs(level="WARNING"):
+                await self.keyboard.clear()
+        finally:
+            self.keyboard.send = send
+        self.assertCountEqual(self.events[-2:], [("A", True), ("D", True)])
+        await self.keyboard.clear()
+        self.assertFalse(self.keyboard._active)
+
+    async def test_failed_or_unfocused_taps_never_report_success(self):
+        reports = []
+        def blocked(key, up=False):
+            raise OSError("blocked by Windows")
+        self.keyboard.send = blocked
+        self.keyboard.queue_tap("K", lambda: True, report=reports.append)
+        await asyncio.gather(*list(self.keyboard._tap_tasks), return_exceptions=True)
+        self.keyboard.target_active = lambda: False
+        self.keyboard.queue_tap("K", lambda: True, report=reports.append)
+        await asyncio.gather(*list(self.keyboard._tap_tasks))
+        self.assertEqual(reports, ["Keyboard output failed: blocked by Windows"])

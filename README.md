@@ -8,7 +8,7 @@
   </a>
 </p>
 
-<p align="center"><a href="https://github.com/OlliGranlund/click2whoosh/releases/download/preview/ClickToWhoosh.exe"><strong>Download preview for Windows x64</strong></a> · <a href="https://github.com/OlliGranlund/click2whoosh/releases">Versioned releases</a></p>
+<p align="center"><a href="https://olligranlund.github.io/click2whoosh/">Project site and setup guide</a> · <a href="https://github.com/OlliGranlund/click2whoosh/releases/download/preview/ClickToWhoosh.exe"><strong>Download preview for Windows x64</strong></a> · <a href="https://github.com/OlliGranlund/click2whoosh/releases">Versioned releases</a></p>
 
 ![Connections showing the Keyboard method, two Click v2 controllers with battery readings, and the visual button check](docs/screenshots/connections.jpg)
 
@@ -32,7 +32,7 @@ You need Bluetooth Low Energy, Zwift Click controllers, and a compatible trainer
 | Right **+** | Shift up |
 | Right **B** or left **−** | Shift down |
 
-Change assignments in **Button mapping**. Battery alerts, a visual button check and **Diagnostics** are available in the app.
+Change assignments in **Button mapping**. Battery alerts, a visual button check and **Diagnostics** are available in the app. **Disconnect all** also turns off button output. After connecting again, enable **Send buttons to MyWhoosh** when you're ready.
 
 **Button mapping** also supports saved keyboard profiles, held keys for steering, and a separate long-press key. **Setup** offers optional background discovery, MyWhoosh focus/launch, and experimental Zwift sign-in to unlock the left Click. See the [feature guide](docs/CONTROLLER_FEATURES.md).
 
@@ -40,7 +40,7 @@ Change assignments in **Button mapping**. Battery alerts, a visual button check 
 
 - **Start with right + / B.** Both shift directions have been ride-tested with Click v2 firmware 1.0.1.
 - **Left Click v2:** may need unlocking through Zwift. Experimental restart recovery is off by default, causes input gaps, and has an unmeasured battery impact. Reported battery percentages can fluctuate.
-- **Network mode:** experimental; MyWhoosh pairing and shifting remain unverified after a Windows discovery fix. Use Keyboard for riding.
+- **Network mode** is experimental and requires Apple Bonjour on Windows. MyWhoosh pairing and shifting remain unverified. Use Keyboard for riding.
 
 [Troubleshooting and controls](docs/TECHNICAL_NOTES.md) · [Report a bug](https://github.com/OlliGranlund/click2whoosh/issues) · [Build from source](docs/DEVELOPMENT.md) · [Platform support](docs/PLATFORMS.md)
 

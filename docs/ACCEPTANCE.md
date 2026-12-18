@@ -9,6 +9,8 @@ Run this against the downloaded executable, not just a development preview. Reco
 3. In a MyWhoosh ride with MyShift enabled, verify physical K raises and I lowers the gear.
 4. Select Keyboard, enable Send buttons to MyWhoosh, and focus MyWhoosh. Verify ten deliberate + presses and ten B presses change gears in their respective directions. Avoid the gear limits when counting.
 5. Focus another app. Controller presses must not type there. Return to MyWhoosh and verify shifting resumes.
+6. With background search enabled, select **Disconnect all** between scan bursts. Verify that search stops and output turns off. Reconnect and check that output stays off until you enable it.
+7. Interrupt Bluetooth while holding **+**. During automatic reconnect the pod should show as offline with its last battery reading. Check for an extra shift on reconnect, then release and press **+** once to confirm one new shift.
 
 ## Experimental OpenBikeControl
 
@@ -19,6 +21,7 @@ Run this against the downloaded executable, not just a development preview. Reco
 5. Restart MyWhoosh. Output must turn off when its connection is lost. Pair again and explicitly re-enable output; old shifts must not replay.
 6. Switch to Keyboard and back. Only the selected method may send. Verify the two mapping profiles remain independent.
 7. If discovery fails, record VPN/network adapters and firewall behavior, then use Restart pairing. Do not disable the firewall globally as a workaround.
+8. While holding a steering button, turn output off and back on. Steering should stop and stay off until you release and press again.
 
 ## Both controllers and idle behavior
 

@@ -84,26 +84,27 @@ class Engine:
         self.emit("log", message)
 
     def _gesture_output(self, event, key, device=None):
-        if event == "up":
-            if hasattr(self.keyboard, "hold"):
-                self.keyboard.hold(key, False)
-            else:
-                self.keyboard.send(key, up=True)
-        elif self.enabled and self.connection_method == "keyboard":
-            if self.auto_focus and hasattr(self.keyboard, "focus_target"):
-                self.keyboard.focus_target()
-            if not self.keyboard.target_active():
+        try:
+            if event == "up":
+                if hasattr(self.keyboard, "hold"):
+                    self.keyboard.hold(key, False)
+                else:
+                    self.keyboard.send(key, up=True)
+                return True
+            if not self.enabled or self.connection_method != "keyboard" or not self.keyboard.target_active():
                 return False
             if event == "down":
                 self.keyboard.hold(key, True) if hasattr(self.keyboard, "hold") else self.keyboard.send(key)
+            elif hasattr(self.keyboard, "queue_tap"):
+                self.keyboard.queue_tap(key, lambda: self.enabled and self.connection_method == "keyboard", device, self.log)
+                return True
             else:
-                if hasattr(self.keyboard, "queue_tap"):
-                    self.keyboard.queue_tap(key, lambda: self.enabled and self.connection_method == "keyboard", device)
-                else:
-                    self.keyboard.tap(key)
+                self.keyboard.tap(key)
             self.log(f"Sent {key} to MyWhoosh ({event})")
             return True
-        return False
+        except OSError as exc:
+            self.log(f"Keyboard output failed ({key} {event}): {exc}")
+            return False
 
     async def launch_program(self):
         if sys.platform != "win32" or not self.program:
@@ -182,16 +183,24 @@ class Engine:
         if not self.stopping and (address not in self.tasks or self.tasks[address].done()):
             self.tasks[address] = asyncio.create_task(self.session(address))
 
-    async def scan(self):
+    def _cancel_scan_retry(self):
+        if self._scan_retry:
+            self._scan_retry.cancel()
+            self._scan_retry = None
+
+    async def scan(self, retry_generation=None):
         if self.scanning or self.stopping:
             return
+        if retry_generation is not None and (not self.background_scan or retry_generation != self.discovery_generation):
+            return
+        self._cancel_scan_retry()
         self.scanning = True
-        self.discovery_task = asyncio.current_task()
+        self.discovery_task = scan_task = asyncio.current_task()
         generation = self.discovery_generation
         self.log("Finding and connecting controllers for 8 seconds. Press a Click button to wake it.")
-        found = set()
+        found = {}
         def discovered(device, adv):
-            if self.stopping or generation != self.discovery_generation:
+            if self.stopping or generation != self.discovery_generation or self.discovery_task is not scan_task:
                 return
             mfg = adv.manufacturer_data.get(0x094A, b"")
             kind = mfg[0] if mfg else None
@@ -201,8 +210,8 @@ class Engine:
             # Keep a known identity if a scan-response packet omits manufacturer data.
             kind = kind if kind in TYPES else self.devices.get(device.address, (None, None))[1]
             self.devices[device.address] = (device, kind)
-            if device.address not in found:
-                found.add(device.address)
+            if device.address not in found or found[device.address] != kind:
+                found[device.address] = kind
                 self.emit("device", (device.address, name, TYPES.get(kind, "Unknown Zwift"), adv.rssi))
             # Only positively identified controllers auto-connect; name-only matches remain selectable.
             if kind in TYPES:
@@ -218,7 +227,7 @@ class Engine:
             self.scanning = False
             self.discovery_task = None
             if self.background_scan and not self.stopping and generation == self.discovery_generation:
-                self._scan_retry = self.loop.call_later(3, lambda: self.submit(self.scan()))
+                self._scan_retry = self.loop.call_later(3, lambda: self.submit(self.scan(generation)))
 
     async def connect(self, addresses):
         for address in addresses:
@@ -231,6 +240,7 @@ class Engine:
         if any(self.devices[a][1] == 10 and not task.done() for a, task in self.tasks.items()):
             self.log("The right Click already has a connection task. Disconnect all before starting another.")
             return
+        self._cancel_scan_retry()
         self.scanning = True
         self.discovery_task = asyncio.current_task()
         generation = self.discovery_generation
@@ -289,7 +299,8 @@ class Engine:
         try:
             async with asyncio.timeout(5):
                 raw = await client.read_gatt_char(characteristic)
-            self.update_battery(address, standard_level(raw), "Bluetooth battery service")
+            if self.sessions.get(address) is client:
+                self.update_battery(address, standard_level(raw), "Bluetooth battery service")
         except Exception as exc:
             logging.debug("%s battery read unavailable: %s", address, exc)
 
@@ -299,8 +310,11 @@ class Engine:
             self.log(f"{address}: no standard battery service; waiting for controller battery messages.")
             return None
         if "notify" in characteristic.properties or "indicate" in characteristic.properties:
+            def battery_notify(_, raw):
+                if self.sessions.get(address) is client:
+                    self.update_battery(address, standard_level(raw), "Bluetooth battery notification")
             try:
-                await client.start_notify(characteristic, lambda _, raw: self.update_battery(address, standard_level(raw), "Bluetooth battery notification"))
+                await client.start_notify(characteristic, battery_notify)
             except Exception as exc:
                 logging.debug("%s battery subscription unavailable: %s", address, exc)
         if "read" in characteristic.properties:
@@ -309,15 +323,17 @@ class Engine:
         return None
 
     async def session(self, address):
-        device, kind = self.devices[address]
         delay = 1
-        suppress_until_release = set()
+        # A button held through an unexpected reconnect is still the same press.
+        previous = set()
         awaiting_recovery_baseline = False
         while not self.stopping:
             radio_acquired = False
+            unlock_queue = None
             try:
                 await self._radio_lock.acquire()
                 radio_acquired = True
+                device, kind = self.devices[address]
                 if delay > 1:
                     self.emit("state", (address, "Waiting for advertisement; press a button"))
                     fresh = await BleakScanner.find_device_by_filter(lambda dev, adv: dev.address == address, timeout=8)
@@ -327,17 +343,30 @@ class Engine:
                 self.emit("state", (address, "Connecting"))
                 self.emit("battery", (address, None, None))
                 disconnected = asyncio.Event()
-                async with BleakClient(device, disconnected_callback=lambda _: disconnected.set(), timeout=20,
+                handshake = asyncio.Event()
+                def dropped(source, lost=disconnected, ready=handshake):
+                    lost.set()
+                    ready.set()  # Stop waiting for a handshake on a dead link.
+                    if self.sessions.get(address) is source:
+                        # GATT setup or teardown can still be waiting on Windows.
+                        self.sessions.pop(address)
+                        self.gestures.clear(address)
+                        if hasattr(self.keyboard, "cancel_taps"):
+                            self.keyboard.cancel_taps(address)
+                        self.network.release_device(address)
+                        self.emit("state", (address, "Disconnected"))
+                async with BleakClient(device, disconnected_callback=dropped, timeout=20,
                                        **({"winrt": {"use_cached_services": False}} if sys.platform == "win32" else {})) as client:
                     self._radio_lock.release()
                     radio_acquired = False
                     self.sessions[address] = client
                     if self.auto_launch and not self._launched:
                         self._launched = True
-                        await self.launch_program()
-                    previous = set()
+                        try:
+                            await self.launch_program()
+                        except OSError as exc:
+                            self.log(f"Could not launch MyWhoosh: {exc}")
                     recovering = False
-                    handshake = asyncio.Event()
                     first_frame = asyncio.Event()
                     async def write_unlock(reply):
                         if self.sessions.get(address) is not client or not getattr(client, "is_connected", False):
@@ -349,8 +378,10 @@ class Engine:
                             message="Signed unlock reply sent. Press left − to verify input."))
                     unlock_queue = ChallengeQueue(self.unlock.solve, write_unlock,
                         lambda error: self.emit("unlock_status", dict(busy=False, ready=self.unlock.ready, message=f"Left unlock: {error}")))
-                    def notify(characteristic, raw):
+                    def notify(characteristic, raw, source=client):
                         nonlocal previous, awaiting_recovery_baseline
+                        if self.sessions.get(address) is not source:
+                            return
                         data = bytes(raw)
                         logging.debug("%s %s RX %s", address, characteristic.uuid, data.hex(" "))
                         try:
@@ -387,7 +418,7 @@ class Engine:
                             if awaiting_recovery_baseline:
                                 # Also discard a press begun during the reboot
                                 # gap, rather than delivering it late on return.
-                                suppress_until_release.update(buttons)
+                                previous = buttons
                                 awaiting_recovery_baseline = False
                             if not first_frame.is_set():
                                 self.log(f"{address}: valid button frames received (0x{data[0]:02x}).")
@@ -397,10 +428,8 @@ class Engine:
                             self.emit("buttons", (address, kind, buttons))
                             newly_pressed = buttons - previous
                             previous = buttons
-                            newly_pressed -= suppress_until_release
-                            suppress_until_release.intersection_update(buttons)
                             if self.enabled and self.connection_method == "network":
-                                self.network.buttons(address, buttons - suppress_until_release, newly_pressed, self.network_mapping)
+                                self.network.buttons(address, buttons, newly_pressed, self.network_mapping)
                             if self.enabled and self.connection_method == "keyboard":
                                 # Focus on the physical down edge, including gestures
                                 # whose actual output is intentionally delayed.
@@ -443,7 +472,7 @@ class Engine:
                             await handshake.wait()
                     except asyncio.TimeoutError:
                         self.log(f"{address}: no recognised handshake response. Press a button; transport connection alone does not prove controls work.")
-                    if not first_frame.is_set():
+                    if not disconnected.is_set() and not first_frame.is_set():
                         self.emit("state", (address, "Waiting for button frames / possible lock"))
                     delay = 1
                     while not disconnected.is_set():
@@ -458,7 +487,6 @@ class Engine:
                                 if hasattr(self.keyboard, "clear_device"):
                                     await self.keyboard.clear_device(address)
                                 self.network.release_device(address)
-                                suppress_until_release = set(previous)
                                 awaiting_recovery_baseline = True
                                 self.emit("buttons", (address, kind, set()))
                                 self.emit("battery", (address, None, None))
@@ -484,7 +512,7 @@ class Engine:
                                 await self.read_battery(client, address, battery_characteristic)
                                 next_battery_read = time.monotonic() + BATTERY_POLL_SECONDS
                             last = self.last_input.get(address)
-                            if last and time.monotonic() - last > 30:
+                            if not disconnected.is_set() and last and time.monotonic() - last > 30:
                                 self.emit("state", (address, "No recent frames; press button to check"))
             except asyncio.CancelledError:
                 break
@@ -493,7 +521,7 @@ class Engine:
             finally:
                 if radio_acquired:
                     self._radio_lock.release()
-                if 'unlock_queue' in locals():
+                if unlock_queue is not None:
                     await unlock_queue.close()
                 self.gestures.clear(address)
                 if hasattr(self.keyboard, "clear_device"):
@@ -508,12 +536,12 @@ class Engine:
                 delay = min(delay * 2, 15)
 
     async def disconnect(self):
-        await self.clear_output()
-        if self._scan_retry:
-            self._scan_retry.cancel()
-            self._scan_retry = None
+        self.enabled = False
+        self.emit("output_enabled", False)
+        self._cancel_scan_retry()
         self._launched = False
         self.discovery_generation += 1
+        await self.clear_output()
         discovery = self.discovery_task
         if discovery and discovery is not asyncio.current_task():
             discovery.cancel()

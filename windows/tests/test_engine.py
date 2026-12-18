@@ -160,6 +160,20 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(engine.sessions)
         self.assertIn(("state", ("test", "Receiving controls")), messages)
 
+    async def test_failed_auto_launch_does_not_interrupt_controller_setup(self):
+        engine = self.make_engine()
+        engine.devices["right"] = ("right", 10)
+        engine.enabled = engine.auto_launch = True
+        engine.launch_program = AsyncMock(side_effect=OSError("could not start"))
+        with patch("app.BleakClient", FakeClient):
+            engine.start_connection("right")
+            try:
+                await asyncio.sleep(0)
+                self.assertEqual(engine.keyboard.sent, ["K", "K", "I"])
+                self.assertTrue(any(k == "log" and "could not start" in v for k, v in self.messages))
+            finally:
+                await engine.disconnect()
+
     async def test_monitor_mode_sends_nothing(self):
         engine, _, _ = await self.run_session(enabled=False)
         self.assertEqual(engine.keyboard.sent, [])
@@ -221,6 +235,87 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
     async def test_background_app_sends_nothing(self):
         engine, _, _ = await self.run_session(active=False)
         self.assertEqual(engine.keyboard.sent, [])
+
+    async def test_blocked_key_does_not_break_next_hold_or_disconnect(self):
+        engine = self.make_engine()
+        engine.enabled = True
+        engine.keyboard.hold = Mock(side_effect=[OSError("blocked down"), None, OSError("blocked up")])
+        options = {"left": {"mode": "hold"}}
+        engine.gestures.buttons("pod", {"left"}, engine.mapping, options)
+        engine.gestures.buttons("pod", set(), engine.mapping, options)
+        engine.gestures.buttons("pod", {"left"}, engine.mapping, options)
+        await engine.disconnect()
+        self.assertEqual([call.args for call in engine.keyboard.hold.call_args_list],
+                         [("A", True), ("A", True), ("A", False)])
+        self.assertFalse(engine.gestures.counts)
+        self.assertFalse(engine.enabled)
+        self.assertEqual(sum(k == "log" and "blocked" in v for k, v in self.messages), 2)
+
+    async def test_drop_during_setup_cancels_pending_gestures_immediately(self):
+        engine = self.make_engine()
+        engine.devices["right"] = ("right", 10)
+        engine.enabled = True
+        engine.gesture_options = {"plus": {"long": "H", "threshold_ms": 300}}
+        dropped = asyncio.Event()
+
+        class DuringSetup(FakeClient):
+            def __init__(self, device, disconnected_callback, **kwargs):
+                super().__init__(device, disconnected_callback, **kwargs)
+                self.dropped = disconnected_callback
+
+            async def write_gatt_char(self, char, command, response):
+                self.callbacks[MEASUREMENT](self, bytes.fromhex("23 08 ff df ff ff 0f"))
+                self.dropped(self)
+                dropped.set()
+                await asyncio.Event().wait()
+
+        with patch("app.BleakClient", DuringSetup):
+            engine.start_connection("right")
+            try:
+                await asyncio.wait_for(dropped.wait(), 1)
+                self.assertFalse(engine.gestures.pressed)
+                self.assertNotIn("right", engine.sessions)
+            finally:
+                await engine.disconnect()
+
+    async def test_reconnect_ignores_stale_callbacks_and_requires_release_before_repeat(self):
+        engine = self.make_engine()
+        engine.devices["right"] = ("right", 10)
+        engine.enabled = True
+        clients = []
+        reconnected = asyncio.Event()
+        plus = bytes.fromhex("23 08 ff df ff ff 0f")
+        idle = bytes.fromhex("23 08 ff ff ff ff 0f")
+
+        class DroppedClient(FakeClient):
+            def __init__(self, device, disconnected_callback, **kwargs):
+                super().__init__(device, disconnected_callback, **kwargs)
+                self.dropped = disconnected_callback
+                clients.append(self)
+
+            async def write_gatt_char(self, char, command, response):
+                self.callbacks[RESPONSE](self, b"RideOn")
+                if len(clients) == 1:
+                    self.callbacks[MEASUREMENT](self, plus)
+                    self.dropped(self)
+                    return
+                self.callbacks[MEASUREMENT](self, plus)
+                # Late notifications from the old connection must be inert.
+                clients[0].callbacks[MEASUREMENT](clients[0], idle)
+                clients[0].callbacks[MEASUREMENT](clients[0], plus)
+                self.callbacks[MEASUREMENT](self, idle)
+                self.callbacks[MEASUREMENT](self, plus)
+                reconnected.set()
+
+        with patch("app.BleakClient", DroppedClient), patch("app.BleakScanner.find_device_by_filter", AsyncMock(return_value="right")):
+            engine.start_connection("right")
+            try:
+                await asyncio.wait_for(reconnected.wait(), 3)
+                self.assertEqual(engine.keyboard.sent, ["K", "K"])
+            finally:
+                await engine.disconnect()
+        self.assertFalse(engine.enabled)
+        self.assertIn(("output_enabled", False), self.messages)
 
     async def test_keepalive_sends_plain_rideon_without_replaying_buttons(self):
         engine, messages, writes = await self.run_session(keepalive=True)
@@ -371,11 +466,15 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         characteristic = SimpleNamespace(properties=["read", "notify"])
         client = SimpleNamespace(services=SimpleNamespace(get_characteristic=lambda uuid: characteristic),
                                  start_notify=AsyncMock(), read_gatt_char=AsyncMock(return_value=b"\x12"))
+        engine.sessions["test"] = client
         self.assertIs(await engine.setup_battery(client, "test"), characteristic)
         callback = client.start_notify.call_args.args[1]
         callback(characteristic, b"\x11")
         callback(characteristic, b"\x08")
         callback(characteristic, b"\xff")
+        engine.sessions.pop("test")
+        callback(characteristic, b"\x64")
+        self.assertEqual(engine.batteries["test"], 8)
         alerts = [value for kind, value in self.messages if kind == "battery_alert"]
         self.assertEqual(alerts, [("test", 18, "low"), ("test", 8, "critical")])
         self.assertEqual(engine.batteries["test"], 8)
@@ -401,7 +500,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self, detection_callback):
                 self.callback = detection_callback
             async def __aenter__(self):
-                for device, data in ((known, b"\x0a"), (known, b"\x0a"), (unknown, b"")):
+                for device, data in ((known, b""), (known, b"\x0a"), (known, b"\x0a"), (unknown, b"")):
                     self.callback(device, SimpleNamespace(manufacturer_data={0x094A: data} if data else {}, local_name=device.name, service_uuids=[], rssi=-50))
                 return self
             async def __aexit__(self, *args):
@@ -413,8 +512,25 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("unknown", engine.devices)
             await engine.disconnect()
             await task
+        labels = [v[2] for k, v in self.messages if k == "device" and v[0] == "known"]
+        self.assertEqual(labels, ["Unknown Zwift", "Click v2 right"])
         self.assertFalse(engine.scanning)
         self.assertFalse(engine.tasks)
+
+    async def test_disabling_background_search_prevents_scheduled_scan(self):
+        engine = self.make_engine()
+        engine.background_scan = True
+        with patch("app.BleakScanner", return_value=AsyncMock()) as scanner, \
+                patch("app.asyncio.sleep", AsyncMock()), patch.object(engine.loop, "call_later") as timer:
+            await engine.scan()
+            engine.background_scan = False
+            retry = timer.call_args.args[1]
+            await asyncio.wrap_future(retry())
+            self.assertEqual(scanner.call_count, 1)
+            engine.background_scan = True
+            await engine.disconnect()
+            await asyncio.wrap_future(retry())
+            self.assertEqual(scanner.call_count, 1)
 
     async def test_disconnect_cancels_pending_right_search(self):
         engine = self.make_engine()

@@ -81,6 +81,20 @@ class NetworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.server.connected)
         self.assertEqual(self.events[-1][1]["status"], "Off")
 
+    async def test_only_fresh_presses_start_steering_after_output_resumes(self):
+        reader, _ = await self.peer()
+        mapping = {**DEFAULT_MAPPING, "right": "steer_left"}
+        self.server.buttons("pod", {"left"}, {"left"}, mapping)
+        self.server.clear_buttons()
+        self.server.buttons("pod", {"left"}, set(), mapping)
+        self.assertFalse(self.server.active)
+        self.server.buttons("pod", {"left", "right"}, {"right"}, mapping)
+        self.assertEqual(self.server.active, {0x18})
+        self.server.buttons("pod", {"left"}, set(), mapping)
+        self.assertFalse(self.server.active)
+        expected = b"\x01\x18\x01\x01\x18\x00" * 2
+        self.assertEqual(await asyncio.wait_for(reader.readexactly(len(expected)), 1), expected)
+
     async def test_lost_connection_drops_input_without_replay_on_new_connection(self):
         _, writer = await self.peer()
         writer.close()
